@@ -3106,3 +3106,25 @@ a.cu-card.is-link:hover { transform: translateY(-2px); box-shadow: 0 0 0 2px var
 .cu-select-pick .co-pick { max-height: 420px; z-index: 60; }
 .cu-select-pick .co-pick li { font-size: 12.5px; }
 .cu-select-pick .co-pick li.is-none { font-weight: 800; }
+
+/* ── Smooth changes on the document list: a choice lights at once, its documents ease in ── */
+.sdoc-ben-btn { transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .12s ease; }
+.sdoc-ben-btn:not(:disabled):hover { border-color: var(--brand); }
+.sdoc-ben-btn:not(:disabled):active { transform: scale(.98); }
+.sdoc-ben-btn.is-on { box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent); }
+.sdoc-ben-btn.is-saving { cursor: progress; background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 12%, transparent), transparent); background-size: 200% 100%; animation: sdoc-shimmer 1s linear infinite; }
+@keyframes sdoc-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes sdoc-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.sdoc-group-body { animation: sdoc-in .24s ease both; }
+.sdoc-group-body > .sdoc, .sdoc-ben-form { animation: sdoc-in .28s ease both; }
+.sdoc-group-body > .sdoc:nth-of-type(2) { animation-delay: .04s; }
+.sdoc-group-body > .sdoc:nth-of-type(3) { animation-delay: .08s; }
+.sdoc-group-body > .sdoc:nth-of-type(n+4) { animation-delay: .12s; }
+.sdoc-group-btn svg { transition: transform .2s ease; }
+.sdoc-st, .sdoc-n { transition: background-color .25s ease, color .25s ease, box-shadow .25s ease; }
+/* the page-wide ease of a refresh (View Transitions), kept short */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; animation-timing-function: ease; }
+@media (prefers-reduced-motion: reduce) {
+  .sdoc-group-body, .sdoc-group-body > .sdoc, .sdoc-ben-form, .sdoc-ben-btn.is-saving { animation: none; }
+  .sdoc-ben-btn { transition: none; }
+}

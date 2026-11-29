@@ -201,9 +201,11 @@ export function PolicyholderCase({ realm }: { realm: 'customer' | 'org' }) {
   };
   const [benOpen, setBenOpen] = useState(true); // «تصویر مدارک ذینفع/ذینفعان» open, its three choices in sight
   const [empOpen, setEmpOpen] = useState(true); // «وضعیت اشتغال» open, its two choices in sight
+  const [empPending, setEmpPending] = useState<string | null>(null); // the «شاغلین / بازنشسته» just clicked, lit at once
   const setEmployment = async (status: string) => {
-    setError('');
-    try { await client.put(`${api}/employment`, { status }, realm); await reload(); } catch (e: any) { setError(e.message); }
+    if (empPending) return;
+    setError(''); setEmpPending(status);
+    try { await client.put(`${api}/employment`, { status }, realm); await reload(); } catch (e: any) { setError(e.message); } finally { setEmpPending(null); }
   };
   const viewDoc = (docId: string) => client.view(`${api}/documents/${docId}/file`, realm).catch((e) => setError(e.message));
   /** «حذف»: a file uploaded by mistake, while no desk has decided on it (the server checks again). */
@@ -458,7 +460,7 @@ export function PolicyholderCase({ realm }: { realm: 'customer' | 'org' }) {
                           <div className="sdoc-group-body">
                             <div className="sdoc-ben-choices is-two" role="group" aria-label="وضعیت اشتغال">
                               {([['EMPLOYED', 'شاغلین'], ['RETIRED', 'بازنشسته']] as const).map(([k, l]) => (
-                                <button key={k} type="button" className={`sdoc-ben-btn${emp!.type === k ? ' is-on' : ''}`} aria-pressed={emp!.type === k}
+                                <button key={k} type="button" className={`sdoc-ben-btn${(empPending ?? emp!.type) === k ? ' is-on' : ''}${empPending === k ? ' is-saving' : ''}`} aria-pressed={(empPending ?? emp!.type) === k}
                                   disabled={!canChoose || (k === 'RETIRED' && !emp!.retired)} onClick={() => emp!.type !== k && setEmployment(k)}>{l}</button>
                               ))}
                             </div>
