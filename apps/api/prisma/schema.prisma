@@ -286,6 +286,7 @@ model PolicyholderContract {
   insurerTenantId String
   line            String? // نوع بیمه‌نامه: a code of the Super Admin's catalog (PlatformConfig.policyKinds)
   policyNumber    String? // usually renewed (a new number) by the insurer every policy year
+  issuingUnit     String? // «واحد صدور» (the insurer's branch / agency that issued it, «نام کد ۱۰۳۲»)
   startDate       DateTime?
   endDate         DateTime? // null = open-ended
   isActive        Boolean             @default(true)

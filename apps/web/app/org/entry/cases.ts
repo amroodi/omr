@@ -12,6 +12,16 @@ export async function entryCases(): Promise<MyClaim[]> {
   return rows.map((c) => ({ ...c, needsAction: c.status === 'RETURNED_INCOMPLETE' || c.currentStage === 'POLICYHOLDER' }));
 }
 
+/** «شرکت …»: a بیمه‌گزار company's name starts with the word (unless it already does). */
+export const companyTitle = (n: string | null | undefined) => (!n ? '' : /^شرکت(\s|$)/.test(n.trim()) ? n.trim() : `شرکت ${n.trim()}`);
+
+/** The cases of one بیمه‌نامه picked on panel 1's home: its company, under its number (a case with no number: the company's). */
+export interface PolicyFilter { companyId: string; policyNumber: string | null }
+export const matchPolicy = (c: MyClaim, p: PolicyFilter | null) => !p || (c.policyholderCompanyId === p.companyId && (!c.policyNumber || !p.policyNumber || c.policyNumber === p.policyNumber));
+/** The filter as list-page query (?co=…&pn=…) and back. */
+export const policyQuery = (p: PolicyFilter | null) => (p ? `&co=${encodeURIComponent(p.companyId)}${p.policyNumber ? `&pn=${encodeURIComponent(p.policyNumber)}` : ''}` : '');
+export const policyFromQuery = (s: URLSearchParams): PolicyFilter | null => (s.get('co') ? { companyId: s.get('co')!, policyNumber: s.get('pn') } : null);
+
 /** Panel 1's case page (the case in the same design, without assessment). */
 export const entryCaseHref = (id: string) => `/org/claims/${id}`;
 

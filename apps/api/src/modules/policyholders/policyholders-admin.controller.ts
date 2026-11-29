@@ -151,4 +151,13 @@ export class PolicyholdersAdminController {
     if (!body.brokerTenantId || !body.insurerTenantId) throw new BadRequestException('کارگزاری و بیمه‌گر را انتخاب کنید');
     return this.svc.importExcel(file.buffer, body.brokerTenantId, body.insurerTenantId);
   }
+
+  /** «به‌روزرسانی شماره بیمه‌نامه‌ها»: number, بیمه‌گزار and واحد صدور only (`dryRun=1` previews). */
+  @Post('import-numbers')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
+  importNumbers(@UploadedFile() file: Express.Multer.File, @Body() body: { brokerTenantId?: string; insurerTenantId?: string; dryRun?: string }) {
+    if (!file?.buffer?.length) throw new BadRequestException('فایلی دریافت نشد');
+    if (!body.brokerTenantId || !body.insurerTenantId) throw new BadRequestException('کارگزاری و بیمه‌گر را انتخاب کنید');
+    return this.svc.updateNumbersExcel(file.buffer, body.brokerTenantId, body.insurerTenantId, body.dryRun === '1' || body.dryRun === 'true');
+  }
 }

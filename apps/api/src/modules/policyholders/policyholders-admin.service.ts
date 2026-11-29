@@ -21,6 +21,17 @@ const NAME_CODE = /^(.*?)\s*کد\s*[:：]?\s*([0-9۰-۹]+)\s*$/;
 /** Every new بیمه‌گزار login starts with this password; the panel asks them to change it. */
 export const DEFAULT_POLICYHOLDER_PASSWORD = 'Aa123456';
 
+/** «شرکت …»: every company name starts with the word (unless it already does). */
+export const withCompanyWord = (n: string) => (/^شرکت(\s|$)/.test(n.trim()) ? n.trim() : `شرکت ${n.trim()}`);
+
+export interface NumbersResult {
+  dryRun: boolean; rows: number; companiesCreated: number; companiesRenamed: number; contractsUpdated: number; contractsCreated: number; casesMoved: number;
+  changes: { company: string; code: string; from: string | null; to: string; unit: string | null; group: string | null }[];
+  leftAlone: { company: string; code: string; number: string | null }[];
+  errors: { sheet: string; row: number; message: string }[];
+  credentials: { code: string; name: string; password: string }[];
+}
+
 export interface ImportResult {
   sheets: { name: string; line: string; rows: number }[];
   companiesCreated: number;
@@ -339,6 +350,127 @@ export class PolicyholdersAdminService {
       metadata: { insurerTenantId, rows: rows.length, companiesCreated: out.companiesCreated, contractsCreated: out.contractsCreated, errors: out.errors.length },
     });
     return out;
+  }
+
+  /**
+   * «به‌روزرسانی شماره بیمه‌نامه‌ها» from the insurer's list: only شماره بیمه نامه، بیمه گزار («نام کد ۱۲۳۴»،
+   * with an optional «(گروه)») and واحد صدور are read — dates and capitals in the file are ignored and stay
+   * as they are. Each company's بیمه‌نامه‌های this line are paired with its rows (by period, then by number)
+   * and take the new number and واحد صدور; cases filed under an old number follow it. The company's name
+   * becomes «شرکت …». A company not yet here is created (default password). `dryRun` changes nothing.
+   */
+  async updateNumbersExcel(buffer: Buffer, brokerTenantId: string, insurerTenantId: string, dryRun: boolean): Promise<NumbersResult> {
+    const broker = await this.db().tenant.findUnique({ where: { id: brokerTenantId }, select: { kind: true } });
+    if (broker?.kind !== 'BROKER') throw new BadRequestException('کارگزاری نامعتبر است');
+    await this.assertInsurer(insurerTenantId);
+    const wb = new ExcelJS.Workbook();
+    try { await wb.xlsx.load(buffer as any); } catch { throw new BadRequestException('فایل اکسل خوانده نشد؛ قالب XLSX لازم است'); }
+    const out: NumbersResult = { dryRun, rows: 0, companiesCreated: 0, companiesRenamed: 0, contractsUpdated: 0, contractsCreated: 0, casesMoved: 0, changes: [], leftAlone: [], errors: [], credentials: [] };
+    type Row = { sheet: string; row: number; line: string; number: string; name: string; code: string; group: string | null; unit: string | null; md: string };
+    const rows: Row[] = [];
+    wb.eachSheet((ws) => {
+      const line = this.lineOfSheet(ws.name);
+      if (!line) { out.errors.push({ sheet: ws.name, row: 0, message: `نام برگه باید نوع بیمه‌نامه را داشته باشد (${allKinds().map((k) => k.label).join('، ')})؛ این برگه وارد نشد` }); return; }
+      let header = 0; const col: Record<string, number> = {};
+      for (let r = 1; r <= Math.min(10, ws.rowCount) && !header; r++) {
+        ws.getRow(r).eachCell((cell, c) => {
+          const h = fa(this.text(cell.value)).replace(/\s/g, '');
+          if (h.includes('شمارهبیمهنامه')) { col.number = c; header = r; }
+          else if (h.includes('بیمهگذار') || h.includes('بیمهگزار')) col.holder = c;
+          else if (h.includes('واحدصدور')) col.unit = c;
+          else if (h.includes('تاریخشروع')) col.start = c; // only to pair a row with its بیمه‌نامه, never written
+        });
+      }
+      if (!header || !col.holder) { out.errors.push({ sheet: ws.name, row: 0, message: 'ستون‌های «شماره بیمه نامه» و «بیمه گزار» پیدا نشد' }); return; }
+      for (let r = header + 1; r <= ws.rowCount; r++) {
+        const row = ws.getRow(r);
+        const num = toAsciiDigits(this.text(row.getCell(col.number).value)).trim();
+        const holder = fa(this.text(row.getCell(col.holder).value));
+        if (!num && !holder) continue;
+        const m = holder.match(/^(.*?)\s*کد\s*[:：]?\s*([0-9۰-۹]+)\s*(?:\((.+)\))?\s*$/);
+        if (!num || !m) { out.errors.push({ sheet: ws.name, row: r, message: !num ? 'شماره بیمه‌نامه خالی است' : `کد بیمه‌گزار در «${holder}» پیدا نشد` }); continue; }
+        const unit = col.unit ? fa(this.text(row.getCell(col.unit).value)) || null : null;
+        const start = col.start ? toAsciiDigits(this.text(row.getCell(col.start).value)).trim() : '';
+        rows.push({ sheet: ws.name, row: r, line, number: num, name: m[1].trim(), code: toAsciiDigits(m[2]), group: m[3]?.trim() || null, unit, md: start.slice(5) });
+      }
+    });
+    out.rows = rows.length;
+    if (!rows.length) throw new BadRequestException(out.errors[0]?.message ?? 'هیچ ردیفی برای ورود پیدا نشد');
+
+    const db = this.db();
+    const byNum = (a: string | null, b: string | null) => (a ?? '').localeCompare(b ?? '', 'en', { numeric: true });
+    const groups = new Map<string, Row[]>();
+    for (const r of rows) groups.set(`${r.code}|${r.line}`, [...(groups.get(`${r.code}|${r.line}`) ?? []), r]);
+    if (!dryRun) await this.ensurePartnership(brokerTenantId, insurerTenantId);
+    for (const list of groups.values()) {
+      const first = list[0];
+      const name = withCompanyWord(first.name);
+      let co = await db.policyholderCompany.findFirst({ where: { tenantId: brokerTenantId, code: first.code } });
+      if (!co) {
+        out.companiesCreated++;
+        if (!dryRun) {
+          co = await db.policyholderCompany.create({ data: { tenantId: brokerTenantId, name, code: first.code, passwordHash: await this.hash.hashPassword(DEFAULT_POLICYHOLDER_PASSWORD), passwordSetAt: new Date(), mustChangePassword: true } });
+          out.credentials.push({ code: first.code, name, password: DEFAULT_POLICYHOLDER_PASSWORD });
+        }
+      } else if (co.name !== name) {
+        out.companiesRenamed++;
+        if (!dryRun) await db.policyholderCompany.update({ where: { id: co.id }, data: { name } });
+      }
+      const current = co ? await db.policyholderContract.findMany({ where: { companyId: co.id, line: first.line, isActive: true } }) : [];
+      // Pair: the same month/day of the period first, then by number.
+      const md = (d: Date | null) => (d ? toJalali(new Date(d.getTime() + 12 * 3600_000), false).slice(5) : '');
+      const pool = [...current].sort((a, b) => md(a.startDate).localeCompare(md(b.startDate)) || byNum(a.policyNumber, b.policyNumber));
+      const wanted = [...list].sort((a, b) => a.md.localeCompare(b.md) || byNum(a.number, b.number));
+      const pairs: [Row, (typeof current)[number] | null][] = [];
+      for (const r of wanted.filter((x) => pool.some((k) => k.policyNumber === x.number))) pairs.push([r, pool.splice(pool.findIndex((k) => k.policyNumber === r.number), 1)[0]]);
+      for (const r of wanted.filter((x) => !pairs.some(([p]) => p === x))) {
+        const i = pool.findIndex((k) => md(k.startDate) === r.md);
+        pairs.push([r, i >= 0 ? pool.splice(i, 1)[0] : pool.shift() ?? null]);
+      }
+      const template = [...current].sort((a, b) => (b.startDate?.getTime() ?? 0) - (a.startDate?.getTime() ?? 0))[0];
+      for (const [r, k] of pairs) {
+        const note = r.group ? `گروه: ${r.group}` : null;
+        if (k) {
+          if (k.policyNumber === r.number && k.issuingUnit === r.unit && (k.note ?? null) === (note ?? k.note ?? null)) continue;
+          out.contractsUpdated++;
+          out.changes.push({ company: name, code: r.code, from: k.policyNumber, to: r.number, unit: r.unit, group: r.group });
+          if (!dryRun) {
+            await db.policyholderContract.update({ where: { id: k.id }, data: { policyNumber: r.number, issuingUnit: r.unit, ...(note ? { note } : {}) } });
+            if (k.policyNumber && k.policyNumber !== r.number) {
+              // Cases filed under the old number follow it (a case with no line only when no other line uses that number).
+              const otherLine = await db.policyholderContract.count({ where: { companyId: co!.id, policyNumber: k.policyNumber, line: { not: first.line } } });
+              const moved = await db.claim.updateMany({ where: { policyholderCompanyId: co!.id, policyNumber: k.policyNumber, OR: [{ line: first.line }, ...(otherLine ? [] : [{ line: null }])] }, data: { policyNumber: r.number } });
+              out.casesMoved += moved.count;
+            }
+          }
+        } else {
+          out.contractsCreated++;
+          out.changes.push({ company: name, code: r.code, from: null, to: r.number, unit: r.unit, group: r.group });
+          if (!dryRun && co) await db.policyholderContract.create({ data: { companyId: co.id, insurerTenantId, line: r.line, policyNumber: r.number, issuingUnit: r.unit, note, startDate: template?.startDate ?? null, endDate: template?.endDate ?? null } });
+        }
+      }
+      for (const k of pool) out.leftAlone.push({ company: name, code: first.code, number: k.policyNumber });
+    }
+    if (!dryRun) {
+      await this.audit.record({
+        action: AuditAction.EDIT, tenantId: brokerTenantId, targetType: 'PolicyholderNumbersImport',
+        metadata: { insurerTenantId, rows: rows.length, contractsUpdated: out.contractsUpdated, contractsCreated: out.contractsCreated, companiesCreated: out.companiesCreated, casesMoved: out.casesMoved },
+      });
+    }
+    return out;
+  }
+
+  /** The sheet's name says the نوع بیمه‌نامه (the catalog's longest matching name wins). */
+  private lineOfSheet(title0: string): string | null {
+    const norm = (x: string) => x.replace(/‌/g, ' ').replace(/\s+/g, ' ').trim();
+    const title = norm(fa(title0));
+    const names = allKinds().flatMap((k) => {
+      const l = norm(k.label);
+      const inner = l.match(/\(([^)]+)\)/)?.[1]?.trim();
+      const bare = norm(l.replace(/\([^)]*\)/g, ''));
+      return [l, bare.replace(/ گروهی$/, ''), ...(inner ? [inner, `${bare.split(' ')[0]} ${inner}`] : [])].filter(Boolean).map((n) => ({ n, code: k.code }));
+    }).sort((x, y) => y.n.length - x.n.length);
+    return names.find((x) => title.includes(x.n))?.code ?? null;
   }
 
   // ── helpers ──

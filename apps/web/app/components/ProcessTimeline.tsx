@@ -4,8 +4,42 @@ import { LossNoticeEntry, stepActionFa, TimelineStep, withLossNotice } from './W
 import { blankVal, CaseClaim, CaseNo, DEATH_TYPES, fmtAmount, STATUS_FA, StatusHistoryButton, WF_STEPS } from './case-ui';
 
 const faD = (s: string) => s.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[+d]);
-/** The step still open: at the بیمه‌گزار the case is being completed (or fixed after a return), elsewhere reviewed. */
-const pendingFa = (s: TimelineStep) => (s.stage === 'POLICYHOLDER' ? (s.direction === 'DOWN' ? 'در حال رفع نقص' : 'در حال تکمیل پرونده') : 'در حال بررسی');
+const deskOf = (s?: TimelineStep | null) => (s ? s.branchName || s.stageLabel || s.holderName || '' : '');
+/** Where an open step leaves the case, in words: who has it and what is awaited. */
+function pendingFa(s: TimelineStep): string {
+  const desk = deskOf(s);
+  if (s.stage === 'POLICYHOLDER') return s.direction === 'DOWN' ? 'منتظر رفع نقص و ارسال مجدد مدارک' : 'منتظر تکمیل و ارسال مدارک';
+  if (s.direction === 'DOWN') {
+    if (s.purpose === 'PAYMENT') return s.stage === 'BRANCH' ? `پرونده جهت واریز به ${desk || 'شعبه'} برگشت داده شده` : `دستور پرداخت صادر شده؛ پرونده در ${desk} در مسیر واریز است`;
+    return `پرونده برای رفع نقص به ${desk} برگشت داده شده`;
+  }
+  if (s.stage === 'BRANCH') return `مدارک در ${desk || 'شعبه'} در حال بررسی می‌باشد`;
+  if (s.stage === 'COUNCIL') return 'پرونده در شورای فنی در حال بررسی می‌باشد';
+  return `مدارک در ${desk || 'مرحلهٔ جاری'} در حال بررسی می‌باشد`;
+}
+/** What a finished step did, in words — with where the case went next. */
+function doneFa(s: TimelineStep, all: TimelineStep[], status?: string | null): string {
+  const after = all.filter((x) => x.order > s.order).sort((a, b) => a.order - b.order);
+  const next = after.find((x) => x.action !== 'LOSS_NOTICE') ?? null;
+  const to = deskOf(next);
+  const last = !after.some((x) => x.action !== 'LOSS_NOTICE');
+  switch (s.action) {
+    case 'SUBMIT': return to ? `مدارک تکمیل و برای ${to} ارسال شد` : 'مدارک تکمیل و ارسال شد';
+    case 'FORWARD': return to ? `مدارک بررسی و تایید شد و به ${to} ارسال گردید` : 'مدارک بررسی و تایید شد';
+    case 'REFER_COUNCIL': return 'پرونده جهت تصمیم‌گیری به شورای فنی ارجاع شد';
+    case 'PAY_ORDER': return to ? `دستور پرداخت صادر و پرونده جهت واریز به ${to} ارسال شد` : 'دستور پرداخت صادر شد';
+    case 'RETURN': case 'RETURN_DIRECT': return to ? `پرونده برای رفع نقص به ${to} برگشت داده شد` : 'پرونده برای رفع نقص برگشت داده شد';
+    case 'DOWN_FORWARD': return s.purpose === 'PAYMENT' ? `پرونده جهت واریز به ${to || 'مرحلهٔ بعد'} ارسال شد` : `پرونده برای رفع نقص به ${to || 'مرحلهٔ بعد'} ارسال شد`;
+    case 'DOWN_DIRECT': return 'پرونده مستقیم برای رفع نقص به بیمه‌گزار برگشت داده شد';
+    case 'FIX_HERE': return 'نقص پرونده برطرف و بررسی ادامه یافت';
+    case 'MARK_PAID': return 'پرداخت شده (بایگانی)';
+    case 'REJECT_FINAL': return 'رد شده و مختومه شده';
+    case 'LOSS_NOTICE': return 'اعلام خسارت ثبت شد';
+  }
+  if (last && status === 'PAID') return 'پرداخت شده (بایگانی)';
+  if (s.state === 'REJECTED' || (last && status === 'REJECTED')) return 'رد شده و مختومه شده';
+  return stepActionFa(s, all);
+}
 
 /**
  * «فرایند رسیدگی پرونده» — shared by the بیمه‌گزار panel («روند پرونده») and the inquiry panel
@@ -23,7 +57,7 @@ export function ResultBox({ c }: { c: CaseClaim & { payableAmount?: string; paid
     <div className="cu-summary">
       <p>{paid ? 'پروندهٔ خسارت شما بررسی و پرداخت شده است؛ خلاصهٔ آن به شرح زیر است:'
         : c.status === 'REJECTED' ? 'پروندهٔ خسارت شما بررسی و رد شده است؛ دلیل آن در مراحل زیر آمده است.'
-        : `پروندهٔ خسارت شما در حال رسیدگی است${c.currentStageLabel ? ` و اکنون نزد «${c.currentStageLabel}» است` : ''}.`}</p>
+        : (() => { const open = [...(c.steps ?? [])].filter((s) => s.state === 'PENDING').sort((a, b) => b.order - a.order)[0]; return open ? `وضعیت فعلی پرونده: ${pendingFa(open)}.` : `پروندهٔ خسارت شما در حال رسیدگی است${c.currentStageLabel ? ` و اکنون نزد «${c.currentStageLabel}» است` : ''}.`; })()}</p>
       <dl>
         <dt>مبلغ خسارت برآوردی:</dt><dd>{est(c.claimedAmount)}</dd>
         <dt>مبلغ خسارت قطعی (تایید شده):</dt><dd>{rial(c.finalizedAmount)}</dd>
@@ -75,7 +109,7 @@ export function ProcessTimeline({ c, fv, splitNumber = false }: { c: CaseClaim &
           return (
             <li key={s.order} className={pending ? 'is-wait' : back ? 'is-back' : 'is-done'}>
               <div className="cu-node-t">{s.stageLabel || s.holderName || 'مرحله'}{s.branchName ? ` — ${s.branchName}` : ''} :</div>
-              <div className="cu-kv"><b>وضعیت :</b><span>{pending ? pendingFa(s) : stepActionFa(s, steps)}</span></div>
+              <div className="cu-kv"><b>وضعیت :</b><span>{pending ? pendingFa(s) : doneFa(s, steps, c.status)}</span></div>
               {s.decidedAt && <div className="cu-kv"><b>تاریخ :</b><span>{s.decidedAt}</span></div>}
               {s.note && <div className="cu-kv"><b>توضیحات :</b><span>{s.note}</span></div>}
               {(s.letters ?? []).map((l) => (
@@ -93,7 +127,9 @@ export function ProcessTimeline({ c, fv, splitNumber = false }: { c: CaseClaim &
           </li>
         )}
       </ol>
-      <p className="cu-process-foot">وضعیت فعلی: {manual ? (c.story?.caseStage || STATUS_FA[c.status] || c.status) : (STATUS_FA[c.status] ?? c.status)}</p>
+      <p className="cu-process-foot">وضعیت فعلی: {manual ? (c.story?.caseStage || STATUS_FA[c.status] || c.status)
+        : c.status === 'PAID' ? 'پرداخت شده (بایگانی)' : c.status === 'REJECTED' ? 'رد شده و مختومه شده'
+        : (() => { const open = steps.filter((s) => s.state === 'PENDING').sort((a, b) => b.order - a.order)[0]; return open ? pendingFa(open) : (STATUS_FA[c.status] ?? c.status); })()}</p>
     </section>
   );
 }
@@ -117,7 +153,7 @@ export function processRows(c: CaseClaim & { steps?: TimelineStep[]; lossNotice?
       const pending = s.state === 'PENDING';
       rows.push({
         stage: `${s.stageLabel || s.holderName || 'مرحله'}${s.branchName ? ` — ${s.branchName}` : ''}`,
-        status: pending ? pendingFa(s) : stepActionFa(s, steps),
+        status: pending ? pendingFa(s) : doneFa(s, steps, c.status),
         date: s.decidedAt ?? '',
         note: [s.note, ...(s.letters ?? []).map((l) => `نامه ${l.number ?? ''}${l.date ? ` (${l.date})` : ''}`)].filter(Boolean).join(' — '),
       });

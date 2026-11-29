@@ -334,13 +334,13 @@ export class ClaimsService {
     const rows = await db.policyholderContract.findMany({
       where: { isActive: true, company: { isActive: true, ...(insurer ? {} : { tenantId }) }, ...(insurer ? { insurerTenantId: tenantId } : {}) },
       orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }], take: 1500,
-      select: { id: true, policyNumber: true, line: true, startDate: true, endDate: true, insurerTenantId: true, company: { select: { id: true, name: true, tenantId: true } } },
+      select: { id: true, policyNumber: true, issuingUnit: true, note: true, line: true, startDate: true, endDate: true, insurerTenantId: true, company: { select: { id: true, name: true, tenantId: true } } },
     });
     const orgIds = [...new Set(rows.flatMap((r) => [r.insurerTenantId, r.company.tenantId]))];
     const names = new Map((orgIds.length ? await db.tenant.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true } }) : []).map((t) => [t.id, t.name]));
     const now = new Date();
     return rows.map((r) => ({
-      id: r.id, companyId: r.company.id, companyName: r.company.name, policyNumber: r.policyNumber, line: r.line, lineLabel: r.line ? kindLabel(r.line) : null,
+      id: r.id, companyId: r.company.id, companyName: r.company.name, policyNumber: r.policyNumber, issuingUnit: r.issuingUnit, group: r.note?.startsWith('گروه: ') ? r.note.slice(6) : null, line: r.line, lineLabel: r.line ? kindLabel(r.line) : null,
       insurerName: names.get(r.insurerTenantId) ?? null, brokerName: names.get(r.company.tenantId) ?? null,
       startDate: r.startDate ? toJalali(r.startDate, false) : null, endDate: r.endDate ? toJalali(r.endDate, false) : null,
       inForce: (!r.startDate || r.startDate <= now) && (!r.endDate || r.endDate >= now),

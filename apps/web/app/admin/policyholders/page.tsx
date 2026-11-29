@@ -19,6 +19,13 @@ interface ImportResult {
   contractsCreated: number; contractsUpdated: number; contractsSkipped: number; errors: { sheet: string; row: number; message: string }[]; credentials: Cred[];
 }
 
+interface NumbersResult {
+  dryRun: boolean; rows: number; companiesCreated: number; companiesRenamed: number; contractsUpdated: number; contractsCreated: number; casesMoved: number;
+  changes: { company: string; code: string; from: string | null; to: string; unit: string | null; group: string | null }[];
+  leftAlone: { company: string; code: string; number: string | null }[];
+  errors: { sheet: string; row: number; message: string }[]; credentials: Cred[];
+}
+
 const faN = (n: number) => n.toLocaleString('fa-IR');
 const toAscii = (s: string) => s.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const jToIso = (v: string) => {
@@ -52,6 +59,9 @@ export default function AdminPolicyholders() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [result, setResult] = useState<ImportResult | null>(null);
+  // «به‌روزرسانی شماره بیمه‌نامه‌ها»: the file is previewed first, then applied.
+  const [numbers, setNumbers] = useState<{ file: File; r: NumbersResult } | null>(null);
+  const [applying, setApplying] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [cred, setCred] = useState<Cred | null>(null);
   const [nc, setNc] = useState({ line: 'LIFE' as Line, policyNumber: '', start: '', end: '', insurerTenantId: '' });
@@ -109,6 +119,20 @@ export default function AdminPolicyholders() {
     const fd = new FormData(); fd.append('file', file); fd.append('brokerTenantId', broker); fd.append('insurerTenantId', insurer);
     const r = await client.upload<ImportResult>('/admin/policyholders/import', fd, 'super', onProgress);
     setResult(r); load();
+  };
+
+  const sendNumbers = (file: File, dryRun: boolean, onProgress?: (p: number, e: number | null) => void) => {
+    const fd = new FormData(); fd.append('file', file); fd.append('brokerTenantId', broker); fd.append('insurerTenantId', insurer); fd.append('dryRun', dryRun ? '1' : '0');
+    return client.upload<NumbersResult>('/admin/policyholders/import-numbers', fd, 'super', onProgress ?? (() => {}));
+  };
+  const previewNumbers = async (file: File, onProgress: (p: number, e: number | null) => void) => {
+    setError(''); setMsg(''); setResult(null); setNumbers(null);
+    setNumbers({ file, r: await sendNumbers(file, true, onProgress) });
+  };
+  const applyNumbers = async () => {
+    if (!numbers) return;
+    setApplying(true); setError('');
+    try { setNumbers({ file: numbers.file, r: await sendNumbers(numbers.file, false) }); load(); } catch (e: any) { setError(e.message); } finally { setApplying(false); }
   };
 
   const resetPw = (c: Company) => act(async () => {
@@ -183,6 +207,50 @@ export default function AdminPolicyholders() {
               onUpload={importFile}>ورود از اکسل (سالانه)</UploadButton>
           </div>
         </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <UploadButton className="btn btn-ghost btn-sm" accept=".xlsx" maxMB={10} disabled={!broker || !insurer}
+            title="به‌روزرسانی شماره بیمه‌نامه‌ها" subtitle="هر برگه یک نوع بیمه‌نامه (مثلاً «عمر گروهی»)"
+            note="فقط ستون‌های شماره بیمه نامه، بیمه گذار («نام کد ۱۲۳۴») و واحد صدور خوانده می‌شود؛ تاریخ‌ها و سرمایه‌ها تغییر نمی‌کنند. ابتدا پیش‌نمایش نشان داده می‌شود."
+            onUpload={previewNumbers}>به‌روزرسانی شماره بیمه‌نامه‌ها از اکسل</UploadButton>
+        </div>
+        {numbers && (
+          <div className={numbers.r.dryRun ? 'alert-warn space-y-2' : 'alert-success space-y-2'} style={numbers.r.dryRun ? { background: 'var(--warning-soft)', padding: 12, borderRadius: 10 } : undefined}>
+            <div className="font-bold">{numbers.r.dryRun ? 'پیش‌نمایش (هنوز چیزی تغییر نکرده است)' : 'به‌روزرسانی انجام شد.'}</div>
+            <div className="text-sm">
+              {faN(numbers.r.rows)} ردیف — بیمه‌نامهٔ به‌روزشده: {faN(numbers.r.contractsUpdated)} — بیمه‌نامهٔ جدید: {faN(numbers.r.contractsCreated)} — بیمه‌گزار جدید: {faN(numbers.r.companiesCreated)} — نام اصلاح‌شده: {faN(numbers.r.companiesRenamed)}
+              {!numbers.r.dryRun && <> — پرونده‌های منتقل‌شده به شمارهٔ جدید: {faN(numbers.r.casesMoved)}</>}
+            </div>
+            {numbers.r.changes.length > 0 && (
+              <details open={numbers.r.dryRun}><summary className="cursor-pointer text-sm">تغییرات ({faN(numbers.r.changes.length)})</summary>
+                <div className="overflow-auto mt-1" style={{ maxHeight: 320 }}>
+                  <table className="table text-xs"><thead><tr><th>بیمه‌گزار</th><th>کد</th><th>شمارهٔ فعلی</th><th>شمارهٔ جدید</th><th>واحد صدور</th></tr></thead>
+                    <tbody>{numbers.r.changes.map((c, i) => <tr key={i}><td>{c.company}{c.group ? ` (${c.group})` : ''}</td><td className="latin-digits">{c.code}</td><td className="latin-digits">{c.from ?? 'جدید'}</td><td className="latin-digits">{c.to}</td><td>{c.unit ?? '—'}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              </details>
+            )}
+            {numbers.r.leftAlone.length > 0 && (
+              <details><summary className="cursor-pointer text-sm">بیمه‌نامه‌هایی که در فایل نبودند و دست نخوردند ({faN(numbers.r.leftAlone.length)})</summary>
+                <ul className="text-xs mt-1 list-disc mr-4">{numbers.r.leftAlone.map((x, i) => <li key={i}>{x.company} — {x.number ?? '—'}</li>)}</ul>
+              </details>
+            )}
+            {numbers.r.errors.length > 0 && (
+              <details><summary className="cursor-pointer text-sm" style={{ color: 'var(--danger)' }}>{faN(numbers.r.errors.length)} ردیف خوانده نشد</summary>
+                <ul className="text-xs mt-1 list-disc mr-4">{numbers.r.errors.map((e, i) => <li key={i}>{e.sheet}{e.row ? ` — ردیف ${faN(e.row)}` : ''}: {e.message}</li>)}</ul>
+              </details>
+            )}
+            {numbers.r.credentials.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-bold">رمز عبور {faN(numbers.r.credentials.length)} بیمه‌گزار جدید ساخته شد؛ همین حالا فایل را ذخیره کنید.</span>
+                <button className="btn btn-primary btn-sm" onClick={() => downloadCreds(numbers.r.credentials)}>دریافت فایل کد و رمز عبور</button>
+              </div>
+            )}
+            <div className="flex gap-2">
+              {numbers.r.dryRun && <button className="btn btn-primary btn-sm" disabled={applying} onClick={applyNumbers}>{applying ? 'در حال اعمال…' : 'اعمال تغییرات'}</button>}
+              <button className="btn btn-ghost btn-sm" onClick={() => setNumbers(null)}>بستن</button>
+            </div>
+          </div>
+        )}
 
         {result && (
           <div className="alert-success space-y-1">
