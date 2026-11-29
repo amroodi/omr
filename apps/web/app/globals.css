@@ -3098,3 +3098,11 @@ a.cu-card.is-link:hover { transform: translateY(-2px); box-shadow: 0 0 0 2px var
 .pback:hover .pback-ico { background: #fff; color: var(--panel-accent, var(--brand)); transform: translateX(2px); }
 .pback:focus-visible { outline: 2px solid var(--panel-accent, var(--brand)); outline-offset: 2px; }
 @media (max-width: 640px) { .pback, .is-customer .pback { padding: 0 5px; } }
+
+/* Panel 1 «مشخصات بیمه نامه»: the searchable بیمه‌نامه picker, dressed like the field it replaced */
+.cu-select.cu-select-pick { display: flex; align-items: center; }
+.cu-select-pick .input { height: 45px; font-size: 12px; padding: 6px 12px 6px 30px; border: .8px solid var(--border-strong); border-radius: 20px; background: var(--surface); }
+.cu-select-pick .input:focus { border-color: var(--cu-ink, var(--brand)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cu-ink, var(--brand)) 15%, transparent); }
+.cu-select-pick .co-pick { max-height: 420px; z-index: 60; }
+.cu-select-pick .co-pick li { font-size: 12.5px; }
+.cu-select-pick .co-pick li.is-none { font-weight: 800; }

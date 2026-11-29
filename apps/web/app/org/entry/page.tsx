@@ -8,11 +8,12 @@ import { BigIcon, ErrorBox, Spinner } from '../../components/ui';
 import { CaseTable, MyClaim } from '../../customer/case-table';
 import { Diamond, IC } from '../../customer/launcher';
 import { ORG_NAV } from '../nav';
-import { entryCaseHref, entryCases, matchCase } from './cases';
+import { companyTitle, entryCaseHref, entryCases, matchCase, matchPolicy, policyQuery } from './cases';
+import { SearchPick } from '../../components/SearchPick';
 import { getLine } from '../../../lib/line';
 
 /** One بیمه‌نامه of «مشخصات بیمه نامه» (GET /claims/entry-policies). */
-interface EntryPolicy { id: string; companyName: string; policyNumber: string | null; line: string | null; lineLabel: string | null; insurerName: string | null; brokerName: string | null; startDate: string | null; endDate: string | null; inForce: boolean }
+interface EntryPolicy { id: string; companyId: string; companyName: string; policyNumber: string | null; issuingUnit?: string | null; group?: string | null; line: string | null; lineLabel: string | null; insurerName: string | null; brokerName: string | null; startDate: string | null; endDate: string | null; inForce: boolean }
 const POLICY_KEY = 'entry_policy';
 
 const fa = (n: number | string) => Number(n).toLocaleString('fa-IR');
@@ -49,15 +50,19 @@ export default function EntryHome() {
       const list = l.filter((p) => !line || !p.line || p.line === line);
       setPolicies(list);
       let saved = ''; try { saved = localStorage.getItem(POLICY_KEY) ?? ''; } catch { /* ignore */ }
-      setPolicyId(list.some((p) => p.id === saved) ? saved : (list.find((p) => p.inForce) ?? list[0])?.id ?? '');
+      setPolicyId(list.some((p) => p.id === saved) ? saved : ''); // '' = همهٔ بیمه‌نامه‌ها
     }).catch(() => setPolicies([]));
   }, []);
   const policy = policies?.find((p) => p.id === policyId) ?? null;
   const pickPolicy = (id: string) => { setPolicyId(id); try { localStorage.setItem(POLICY_KEY, id); } catch { /* ignore */ } };
 
   const broker = me?.panel === 'BROKER';
+  // The بیمه‌نامه picked narrows the three figures (and the lists they open) to its own cases.
+  const filter = policy ? { companyId: policy.companyId, policyNumber: policy.policyNumber } : null;
+  const q2 = policyQuery(filter);
+  const policyName = (p: EntryPolicy) => [p.policyNumber || '—', `${companyTitle(p.companyName)}${p.group ? ` (${p.group})` : ''}`, broker ? p.insurerName : p.brokerName, p.lineLabel, p.startDate && p.endDate ? `${p.startDate} - ${p.endDate}` : null].filter(Boolean).join(' | ');
   const stats = useMemo(() => {
-    const l = claims ?? [];
+    const l = (claims ?? []).filter((c) => matchPolicy(c, filter));
     return {
       total: l.length,
       open: l.filter((c) => !['PAID', 'REJECTED'].includes(c.status)).length,
@@ -65,7 +70,8 @@ export default function EntryHome() {
       paid: l.filter((c) => c.status === 'PAID').reduce((t, c) => t + Number(c.payableAmount || c.claimedAmount || 0), 0),
       action: l.filter((c) => c.needsAction).length,
     };
-  }, [claims]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claims, policyId]);
 
   const open = (v: Exclude<View, null>) => {
     setView((cur) => (cur === v ? null : v));
@@ -86,18 +92,19 @@ export default function EntryHome() {
             <h2 className="cu-spec-h"><span>مشخصات بیمه نامه</span></h2>
             <p className="cu-spec-note">در صورتی که بیمه‌گزار یا بیمه‌نامهٔ مورد نظر را در فهرست نمی‌بینید، با مدیر سامانهٔ {org || 'سازمان'} تماس بگیرید.</p>
             <div className="cu-spec-row">
-              <label className="cu-select" title="بیمه‌نامه‌های بیمه‌گزاران، از جدیدترین">
+              <div className="cu-select cu-select-pick" title="بیمه‌نامه‌های بیمه‌گزاران، از جدیدترین">
                 <span className="cu-select-ico" style={{ color: 'var(--cu-ink)' }}><BigIcon path={IC.policy} size={20} /></span>
-                <select value={policyId} onChange={(e) => pickPolicy(e.target.value)} aria-label="بیمه‌نامه" disabled={!policies?.length}>
-                  {!policies ? <option value="">…</option> : policies.length === 0 ? <option value="">بیمه‌نامه‌ای ثبت نشده است</option>
-                    : policies.map((p) => <option key={p.id} value={p.id}>{[p.policyNumber || '—', p.companyName, broker ? p.insurerName : p.brokerName, p.lineLabel, p.startDate && p.endDate ? `${p.startDate} - ${p.endDate}` : null].filter(Boolean).join(' | ')}</option>)}
-                </select>
-              </label>
+                <div className="flex-1 min-w-0">
+                  <SearchPick label="بیمه‌نامه" options={(policies ?? []).map((p) => ({ id: p.id, name: policyName(p) }))} value={policyId} onPick={pickPolicy}
+                    placeholder={!policies ? '…' : policies.length ? 'همهٔ بیمه‌نامه‌ها — شماره یا نام بیمه‌گزار را تایپ کنید' : 'بیمه‌نامه‌ای ثبت نشده است'} none="همهٔ بیمه‌نامه‌ها" />
+                </div>
+              </div>
               {policy && (
                 <div className="cu-spec-facts">
                   <span><span style={{ color: 'var(--cu-ink)' }}><BigIcon path={IC.cal} size={18} /></span> تاریخ شروع: {policy.startDate ?? '—'}</span>
                   <span><span style={{ color: 'var(--cu-ink)' }}><BigIcon path={IC.cal} size={18} /></span> تاریخ پایان: {policy.endDate ?? '—'}</span>
                   <span><i className={`cu-dot${policy.inForce ? ' is-on' : ''}`} /> وضعیت: {policy.inForce ? 'فعال' : 'پایان یافته'}</span>
+                  {policy.issuingUnit && <span>واحد صدور: {policy.issuingUnit}</span>}
                 </div>
               )}
             </div>
@@ -117,16 +124,16 @@ export default function EntryHome() {
               <span className="cu-card-ico"><BigIcon path={IC.user} size={34} /></span>
             </div>
             {/* The three figures open the list of those cases. */}
-            <Link href="/org/entry/claims?tab=open" className="pcard cu-card is-link" title="فهرست پرونده‌های در جریان">
+            <Link href={`/org/entry/claims?tab=open${q2}`} className="pcard cu-card is-link" title="فهرست پرونده‌های در جریان">
               <div><div className="cu-card-t">پرونده‌ها</div><div className="cu-card-v">{fa(stats.total)}</div>
                 <div className="cu-card-s">{fa(stats.open)} پرونده در جریان</div></div>
               <span className="cu-card-ico"><BigIcon path={IC.doc} size={34} /></span>
             </Link>
-            <Link href="/org/entry/claims?tab=paid" className="pcard cu-card is-link" title="فهرست پرونده‌های پرداخت‌شده">
+            <Link href={`/org/entry/claims?tab=paid${q2}`} className="pcard cu-card is-link" title="فهرست پرونده‌های پرداخت‌شده">
               <div><div className="cu-card-t">جمع مبالغ پرداخت شده</div><div className="cu-card-v">{fa(stats.paid)}</div><div className="cu-card-s">ریال</div></div>
               <span className="cu-card-ico"><BigIcon path={IC.check} size={34} /></span>
             </Link>
-            <Link href="/org/entry/claims?tab=approved" className="pcard cu-card is-link" title="فهرست خسارات تاییدشده">
+            <Link href={`/org/entry/claims?tab=approved${q2}`} className="pcard cu-card is-link" title="فهرست خسارات تاییدشده">
               <div><div className="cu-card-t">تعداد خسارات تایید شده</div><div className="cu-card-v">{fa(stats.approved)}</div>
                 <div className="cu-card-s">از {fa(stats.total)} پرونده</div></div>
               <span className="cu-card-ico"><BigIcon path={IC.bubble} size={34} /></span>

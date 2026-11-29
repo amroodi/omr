@@ -6,7 +6,7 @@ import { Shell } from '../../../components/Shell';
 import { claimTypeLabel, ErrorBox, FancyLoader, STATUS_MAP } from '../../../components/ui';
 import { CaseSearch, caseMatches, CaseTable, MyClaim } from '../../../customer/case-table';
 import { ORG_NAV } from '../../nav';
-import { entryCaseHref, entryCases } from '../cases';
+import { entryCaseHref, entryCases, matchPolicy, PolicyFilter, policyFromQuery } from '../cases';
 
 type GroupBy = 'status' | 'type' | 'stage' | 'month';
 const GROUPS: [GroupBy, string][] = [
@@ -31,15 +31,17 @@ export default function EntryTrack() {
   const [newHref, setNewHref] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState(''); // کد پذیرش / شماره / کد ملی / نام
+  const [policy, setPolicy] = useState<PolicyFilter | null>(null); // a بیمه‌نامه picked on the home page
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab') as Tab | null;
     if (t && TAB_KEYS.includes(t)) setTab(t);
+    setPolicy(policyFromQuery(new URLSearchParams(window.location.search)));
     setNewHref(hasPerm('org', 'claim:file-on-behalf') ? '/org/claims/on-behalf' : hasPerm('org', 'claim:file') ? '/org/claims/new' : null);
     entryCases().then(setClaims).catch((e) => setError(e.message));
   }, []);
 
-  const all = claims ?? [];
+  const all = (claims ?? []).filter((c) => matchPolicy(c, policy));
   const action = all.filter((c) => c.needsAction);
   const shown = (tab === 'action' ? action : all.filter((c) => inTab(tab, c))).filter((c) => caseMatches(c, q));
   const groups = useMemo(() => {
@@ -71,6 +73,12 @@ export default function EntryTrack() {
           </div>
         </div>
 
+        {policy && (
+          <div className="text-sm flex items-center gap-2 mb-2">
+            <span>فقط پرونده‌های بیمه‌نامهٔ {policy.policyNumber ?? 'انتخاب‌شده'}</span>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setPolicy(null); window.history.replaceState(null, '', `/org/entry/claims?tab=${tab}`); }}>نمایش همه</button>
+          </div>
+        )}
         <div className="cu-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'all'} className={tab === 'all' ? 'is-on' : ''} onClick={() => setTab('all')}>همهٔ پرونده‌ها - ({faN(all.length)}) عدد</button>
           <button type="button" role="tab" aria-selected={tab === 'action'} className={tab === 'action' ? 'is-on' : ''} onClick={() => setTab('action')}>نیازمند اقدام - ({faN(action.length)}) عدد</button>
