@@ -1,6 +1,6 @@
 'use client';
 import { Filer, INSURED_RELATIONS, personTitle } from './claim-wording';
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { client, Realm } from '../../lib/client';
@@ -68,6 +68,8 @@ export function useCase(id: string, realm: Realm = 'org') {
   const [fields, setFields] = useState<FieldsData | null>(null);
   const [checklist, setChecklist] = useState<Checklist | null>(null);
   const [error, setError] = useState('');
+  const loaded = useRef(false);
+  const committed = useRef<(() => void) | null>(null); // ends the page transition once React has drawn the new state
   const load = async () => {
     try {
       const base = realm === 'customer' ? '/customer/claims' : '/claims';
@@ -76,10 +78,17 @@ export function useCase(id: string, realm: Realm = 'org') {
         client.get<FieldsData>(`${base}/${id}/fields`, realm).catch(() => null),
         client.get<Checklist>(`${base}/${id}/checklist`, realm),
       ]);
-      setClaim(c); setFields(f); setChecklist(cl);
+      const apply = () => { setClaim(c); setFields(f); setChecklist(cl); };
+      // A refresh after a choice or an upload eases from the old page to the new one instead of jumping.
+      const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
+      const calm = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (loaded.current && vt && !calm) vt.call(document, () => new Promise<void>((done) => { committed.current = done; apply(); setTimeout(done, 400); }));
+      else apply();
+      loaded.current = true;
     } catch (e: any) { setError(e.message); }
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
+  useEffect(() => { committed.current?.(); committed.current = null; }, [checklist, claim]);
   // Opening the case reads its notices (the bell keeps nothing about a case already in front of you).
   useEffect(() => { if (id) client.post(`/notifications/claim/${id}/read`, {}, realm).catch(() => {}); /* eslint-disable-next-line */ }, [id]);
   const fv: Record<string, string> = {};

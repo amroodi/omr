@@ -224,7 +224,7 @@ export function BeneficiaryChoice({ claimId, realm, onChosen, onMissing }: { cla
  * «تصویر مدارک ذینفع/ذینفعان» on panel 1: ذینفع های منتخب / حصر وراثت / بیمه گزار. The choice decides the
  * documents of the group (the checklist lists them); with ذینفع های منتخب their details can be written too.
  */
-export function BeneficiaryGroup({ claimId, realm, onChosen }: { claimId: string; realm: Realm; onChosen: () => void }) {
+export function BeneficiaryGroup({ claimId, realm, onChosen }: { claimId: string; realm: Realm; onChosen: () => void | Promise<unknown> }) {
   const base = `${realm === 'customer' ? '/customer/claims' : '/claims'}/${claimId}`;
   const check = useIbanCheck(claimId, realm);
   const [d, setD] = useState<HeirsData | null>(null);
@@ -233,16 +233,22 @@ export function BeneficiaryGroup({ claimId, realm, onChosen }: { claimId: string
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null); // the choice just clicked, lit at once while it is saved
   const show = (x: HeirsData) => { setD(x); setDirty(false); setRows(x.heirs.length ? x.heirs.map(toRow) : [{ ...EMPTY_ROW }]); };
   useEffect(() => { client.get<HeirsData>(`${base}/heirs`, realm).then(show).catch(() => setD(null)); /* eslint-disable-next-line */ }, [claimId]);
   if (!d) return null;
   const put = async (beneficiaryType: string, list: HeirRow[]) => {
     setBusy(true); setError(''); setOk('');
-    try { show(await client.put<HeirsData>(`${base}/heirs`, { beneficiaryType, heirs: rowsBody(list) }, realm)); onChosen(); return true; } catch (e: any) { setError(e.message); return false; } finally { setBusy(false); }
+    try {
+      const x = await client.put<HeirsData>(`${base}/heirs`, { beneficiaryType, heirs: rowsBody(list) }, realm);
+      await onChosen(); // the list's documents and this group change together (one smooth step)
+      show(x); return true;
+    } catch (e: any) { setError(e.message); return false; } finally { setBusy(false); setPending(null); }
   };
   const choose = (kind: string) => {
-    if (kind === d.beneficiaryType) return;
+    if (busy || kind === d.beneficiaryType) return;
     if (kind !== HAS_FORM && d.heirs.length && !window.confirm('مشخصات ذینفعان ثبت‌شده حذف می‌شود. ادامه می‌دهید؟')) return;
+    setPending(kind);
     put(kind, kind === HAS_FORM ? filled(rows).filter((h) => !rowsProblem([h])) : []);
   };
   const save = async () => {
@@ -256,11 +262,11 @@ export function BeneficiaryGroup({ claimId, realm, onChosen }: { claimId: string
       <Flash text={error} ok={false} />
       <div className="sdoc-ben-choices" role="group" aria-label="نوع ذینفع">
         {BEN_CHOICES.map(([k, l]) => (
-          <button key={k} type="button" disabled={busy || !d.canEdit} onClick={() => choose(k)} className={`sdoc-ben-btn${d.beneficiaryType === k ? ' is-on' : ''}`} aria-pressed={d.beneficiaryType === k}>{l}</button>
+          <button key={k} type="button" disabled={!d.canEdit} aria-busy={pending === k} onClick={() => choose(k)} className={`sdoc-ben-btn${(pending ?? d.beneficiaryType) === k ? ' is-on' : ''}${pending === k ? ' is-saving' : ''}`} aria-pressed={(pending ?? d.beneficiaryType) === k}>{l}</button>
         ))}
       </div>
       {d.beneficiaryType === HAS_FORM && (
-        <div className="space-y-2">
+        <div className="space-y-2 sdoc-ben-form">
           <div className="font-bold">مشخصات ذینفعان</div>
           <HeirRows rows={rows} onChange={(r) => { setRows(r); setDirty(true); setOk(''); }} disabled={busy || !d.canEdit} check={check} />
           {d.canEdit && <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy || !dirty}>{busy ? '…' : 'ذخیرهٔ ذینفعان'}</button>}
